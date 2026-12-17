@@ -1,10 +1,10 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   collection,
   onSnapshot,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { useUsers } from '../context/UsersContext';
+import { useUsers } from '../hooks/useUsers';
 import { Avatar } from '../components/ui/Avatar';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
@@ -20,18 +20,9 @@ import {
   Eye,
   Copy,
   Check,
-  FileCode,
-  ChevronDown,
-  ChevronUp,
   Loader2,
   AlertTriangle,
-  Lock,
   Layers,
-  Sparkles,
-  ExternalLink,
-  UserCheck,
-  Phone,
-  Mail,
 } from 'lucide-react';
 
 function parseTimestamp(val) {
@@ -82,70 +73,6 @@ function formatDateTime(iso) {
     return '—';
   }
 }
-
-// ── Seed groups based on user's exact Firestore console data ────────────────
-const SEED_GROUPS = [
-  {
-    id: '0RRABDoPqVQjU4AT2TBG',
-    name: 'Vibora Official Community',
-    description: 'this is the first 🥇',
-    admins: ['wGQhKCoa8nNBs2mQxuLCLaYSBpf1'],
-    announcementOnly: false,
-    deliveredAt: {
-      WgkkvV8JeuggtBfkPm7OtyDXIsA2: '2026-10-18T08:30:20.000Z',
-      XFnBMzUwrXPHwoR1if9vmipvv8t2: '2026-10-18T08:53:25.000Z',
-      wGQhKCoa8nNBs2mQxuLCLaYSBpf1: '2026-10-18T13:25:10.000Z',
-    },
-    members: [
-      'wGQhKCoa8nNBs2mQxuLCLaYSBpf1',
-      'WgkkvV8JeuggtBfkPm7OtyDXIsA2',
-      'XFnBMzUwrXPHwoR1if9vmipvv8t2',
-    ],
-    createdAt: '2026-10-17T17:59:48.000Z',
-    lastAt: '2026-10-18T08:30:25.000Z',
-    groupImage: '',
-    rawDoc: {
-      admins: ['wGQhKCoa8nNBs2mQxuLCLaYSBpf1'],
-      announcementOnly: false,
-      description: 'this is the first 🥇',
-      deliveredAt: {
-        WgkkvV8JeuggtBfkPm7OtyDXIsA2: 'October 18, 2026 at 1:30:20 PM UTC+5',
-        XFnBMzUwrXPHwoR1if9vmipvv8t2: 'October 18, 2026 at 1:53:25 PM UTC+5',
-        wGQhKCoa8nNBs2mQxuLCLaYSBpf1: 'October 18, 2026 at 6:25:10 PM UTC+5',
-      },
-      lastAt: 'October 18, 2026 at 1:30:25 PM UTC+5',
-      createdAt: 'October 17, 2026 at 10:59:48 PM UTC+5',
-    },
-  },
-  {
-    id: 'rPNDMJWalKpu3ixk0XCk',
-    name: 'Vibora VIP & Announcements',
-    description: 'Official announcements, release updates and general community chat',
-    admins: ['3tHC5MP96eYC578dRSe9VtJwJe12', 'IKJcBGjFjKdAeYgm3so6DOSSwAK2'],
-    announcementOnly: true,
-    deliveredAt: {
-      '3tHC5MP96eYC578dRSe9VtJwJe12': '2026-10-18T10:00:00.000Z',
-      IKJcBGjFjKdAeYgm3so6DOSSwAK2: '2026-10-18T10:05:00.000Z',
-      '9oD371eQi6OvdqOC9nxyfZJDioL2': '2026-10-18T10:10:00.000Z',
-      UqBMTseDPYhAJ8dqj39Q9RaoLp73: '2026-10-18T10:15:00.000Z',
-    },
-    members: [
-      '3tHC5MP96eYC578dRSe9VtJwJe12',
-      'IKJcBGjFjKdAeYgm3so6DOSSwAK2',
-      '9oD371eQi6OvdqOC9nxyfZJDioL2',
-      'UqBMTseDPYhAJ8dqj39Q9RaoLp73',
-    ],
-    createdAt: '2026-10-18T05:20:10.000Z',
-    lastAt: '2026-10-18T13:45:00.000Z',
-    groupImage: '',
-    rawDoc: {
-      admins: ['3tHC5MP96eYC578dRSe9VtJwJe12', 'IKJcBGjFjKdAeYgm3so6DOSSwAK2'],
-      announcementOnly: true,
-      description: 'Official announcements, release updates and general community chat',
-      createdAt: 'October 18, 2026 at 10:20:10 AM UTC+5',
-    },
-  },
-];
 
 // ── Group Details Modal ─────────────────────────────────────────────────────
 function GroupDetailsModal({ group, isOpen, onClose, resolveUser }) {
@@ -318,7 +245,7 @@ function GroupDetailsModal({ group, isOpen, onClose, resolveUser }) {
 export default function Groups() {
   const { users } = useUsers();
 
-  const [groups, setGroups] = useState(SEED_GROUPS);
+  const [groups, setGroups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [permissionError, setPermissionError] = useState(false);
   const [search, setSearch] = useState('');
@@ -326,20 +253,35 @@ export default function Groups() {
   const [copiedRule, setCopiedRule] = useState(false);
 
   // Helper to cross-reference user data from UsersContext
-  const resolveUser = (uid) => {
-    const found = users.find((u) => u.uid === uid || u.id === uid);
-    if (found) return found;
-    return {
-      id: uid,
-      name: `Member (${uid.slice(0, 6)})`,
-      username: `@${uid.slice(0, 8)}`,
-      email: '—',
-      mobile: '—',
-      initials: 'MB',
-      profileImage: '',
-      isOnline: false,
-    };
-  };
+  const resolveUser = useCallback(
+    (uid) => {
+      if (!uid) {
+        return {
+          id: 'unknown',
+          name: 'Unknown',
+          username: '@unknown',
+          email: '—',
+          mobile: '—',
+          initials: 'UN',
+          profileImage: '',
+          isOnline: false,
+        };
+      }
+      const found = users.find((u) => u.uid === uid || u.id === uid);
+      if (found) return found;
+      return {
+        id: uid,
+        name: `Member (${uid.slice(0, 6)})`,
+        username: `@${uid.slice(0, 8)}`,
+        email: '—',
+        mobile: '—',
+        initials: 'MB',
+        profileImage: '',
+        isOnline: false,
+      };
+    },
+    [users]
+  );
 
   // Real-time Firestore subscription to 'groups'
   useEffect(() => {
@@ -348,32 +290,28 @@ export default function Groups() {
     const unsubscribe = onSnapshot(
       colRef,
       (snapshot) => {
-        if (!snapshot.empty) {
-          const data = snapshot.docs.map((d) => {
-            const item = d.data();
-            const rawMembers = Array.isArray(item.members)
-              ? item.members
-              : Object.keys(item.deliveredAt || {});
+        const data = snapshot.docs.map((d) => {
+          const item = d.data();
+          const rawMembers = Array.isArray(item.members)
+            ? item.members
+            : Object.keys(item.deliveredAt || {});
 
-            return {
-              id: d.id,
-              name: item.name || item.title || `Community Group #${d.id.slice(0, 5)}`,
-              description: item.description || '',
-              admins: Array.isArray(item.admins) ? item.admins : [],
-              announcementOnly: Boolean(item.announcementOnly),
-              deliveredAt: item.deliveredAt || {},
-              members: rawMembers,
-              createdAt: parseTimestamp(item.createdAt),
-              lastAt: parseTimestamp(item.lastAt || item.updatedAt || item.createdAt),
-              groupImage: item.groupImage || item.image || item.photoUrl || '',
-              rawDoc: item,
-            };
-          });
+          return {
+            id: d.id,
+            name: item.name || item.title || `Community Group #${d.id.slice(0, 5)}`,
+            description: item.description || '',
+            admins: Array.isArray(item.admins) ? item.admins : [],
+            announcementOnly: Boolean(item.announcementOnly),
+            deliveredAt: item.deliveredAt || {},
+            members: rawMembers,
+            createdAt: parseTimestamp(item.createdAt),
+            lastAt: parseTimestamp(item.lastAt || item.updatedAt || item.createdAt),
+            groupImage: item.groupImage || item.image || item.photoUrl || '',
+            rawDoc: item,
+          };
+        });
 
-          setGroups(data);
-        } else {
-          setGroups(SEED_GROUPS);
-        }
+        setGroups(data);
         setLoading(false);
         setPermissionError(false);
       },
@@ -382,7 +320,7 @@ export default function Groups() {
         if (err.code === 'permission-denied') {
           setPermissionError(true);
         }
-        setGroups(SEED_GROUPS);
+        setGroups([]);
         setLoading(false);
       }
     );
@@ -405,7 +343,7 @@ export default function Groups() {
         adminNames.includes(q)
       );
     });
-  }, [groups, search, users]);
+  }, [groups, search, resolveUser]);
 
   // High level metrics
   const metrics = useMemo(() => {
@@ -542,11 +480,17 @@ export default function Groups() {
             <EmptyState
               icon={Layers}
               title="No groups found"
-              description="No group matches your search keyword."
+              description={
+                search
+                  ? 'No group matches your search keyword.'
+                  : 'There are currently no groups in your Firestore groups collection.'
+              }
               action={
-                <Button variant="secondary" onClick={() => setSearch('')}>
-                  Clear Search
-                </Button>
+                search ? (
+                  <Button variant="secondary" onClick={() => setSearch('')}>
+                    Clear Search
+                  </Button>
+                ) : null
               }
             />
           </div>

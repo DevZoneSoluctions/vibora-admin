@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback, useMemo, useEffect } from 'react';
+import { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   collection,
   onSnapshot,
@@ -10,33 +10,10 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../firebase';
+import { UsersContext } from './contexts';
 
-const UsersContext = createContext(null);
-
-const STORAGE_OVERRIDES_KEY = 'vibora_user_overrides_v1';
-const STORAGE_DELETED_KEY = 'vibora_deleted_users_v1';
-const STORAGE_CUSTOM_KEY = 'vibora_custom_users_v1';
-
-function getStoredJson(key, defaultVal = {}) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : defaultVal;
-  } catch {
-    return defaultVal;
-  }
-}
-
-function setStoredJson(key, val) {
-  try {
-    localStorage.setItem(key, JSON.stringify(val));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-/** Helper: initials */
 function getInitials(name = '') {
-  const parts = name.trim().split(/\s+/);
+  const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {
     return (parts[0][0] + parts[1][0]).toUpperCase();
   }
@@ -69,289 +46,222 @@ export function UsersProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Firestore real-time listener with local override merge
   useEffect(() => {
+    try {
+      localStorage.removeItem('vibora_user_overrides_v1');
+      localStorage.removeItem('vibora_deleted_users_v1');
+      localStorage.removeItem('vibora_custom_users_v1');
+      localStorage.removeItem('vibora_users');
+    } catch {
+      // ignore
+    }
+
     const colRef = collection(db, 'users');
 
     const unsubscribe = onSnapshot(
       colRef,
       (snapshot) => {
-        const overrides = getStoredJson(STORAGE_OVERRIDES_KEY, {});
-        const deletedIds = getStoredJson(STORAGE_DELETED_KEY, []);
-        const customUsers = getStoredJson(STORAGE_CUSTOM_KEY, []);
+        const firestoreData = snapshot.docs.map((docSnap) => {
+          const d = docSnap.data();
+          const fullName = d.fullName || d.name || 'Unnamed Member';
+          const isoDate = parseTimestamp(d.createdAt || d.joinedAt || d.updatedAt);
+          const isBlocked =
+            Boolean(d.isBlocked) ||
+            Boolean(d.isBanned) ||
+            Boolean(d.isDisabled) ||
+            Boolean(d.accountDisabled) ||
+            d.status === 'Blocked';
 
-        const firestoreData = snapshot.docs
-          .filter((docSnap) => !deletedIds.includes(docSnap.id))
-          .map((docSnap) => {
-            const d = docSnap.data();
-            const fullName = d.fullName || d.name || 'Unnamed Member';
-            const isoDate = parseTimestamp(d.createdAt || d.joinedAt || d.updatedAt);
+          return {
+            id: docSnap.id,
+            uid: d.uid || docSnap.id,
+            name: fullName,
+            fullName,
+            username: d.username
+              ? d.username.startsWith('@')
+                ? d.username
+                : `@${d.username}`
+              : `@${fullName.toLowerCase().replace(/\s+/g, '')}`,
+            email: d.email || '—',
+            phone: d.mobile || d.phone || '—',
+            mobile: d.mobile || d.phone || '—',
+            dialCode: d.dialCode || '',
+            country: d.country || 'Pakistan',
+            tagline: d.tagline || '',
+            profileImage: d.profileImage || '',
+            gender: d.gender || 'Male',
+            role: d.role || 'Member',
+            status: isBlocked ? 'Blocked' : d.status || 'Active',
+            isBlocked,
+            blockReason: d.blockReason || '',
+            blockedAt: d.blockedAt ? parseTimestamp(d.blockedAt) : null,
+            isOnline: Boolean(d.isOnline ?? d.online),
+            lastSeen: d.lastSeen ? parseTimestamp(d.lastSeen) : null,
+            joinedAt: isoDate,
+            createdAt: isoDate,
+            updatedAt: d.updatedAt ? parseTimestamp(d.updatedAt) : null,
+            initials: d.initials || getInitials(fullName),
+            coins:
+              typeof d.coins === 'number'
+                ? d.coins
+                : typeof d.balance === 'number'
+                ? d.balance
+                : typeof d.tokens === 'number'
+                ? d.tokens
+                : 0,
+            rawDoc: d,
+          };
+        });
 
-            const userObj = {
-              id: docSnap.id,
-              uid: d.uid || docSnap.id,
-              name: fullName,
-              fullName: fullName,
-              username: d.username
-                ? d.username.startsWith('@')
-                  ? d.username
-                  : `@${d.username}`
-                : `@${fullName.toLowerCase().replace(/\s+/g, '')}`,
-              email: d.email || '—',
-              phone: d.mobile || d.phone || '—',
-              mobile: d.mobile || d.phone || '—',
-              dialCode: d.dialCode || '',
-              country: d.country || 'Pakistan',
-              tagline: d.tagline || '',
-              profileImage: d.profileImage || '',
-              gender: d.gender || (['ayesha', 'sahar', 'fatima', 'maryam', 'zainab', 'sara', 'noor', 'hira', 'adeeba'].some((n) => fullName.toLowerCase().includes(n)) ? 'Female' : 'Male'),
-              role: d.role || 'Member',
-              status: d.status || 'Active',
-              isOnline: Boolean(d.isOnline),
-              lastSeen: d.lastSeen ? parseTimestamp(d.lastSeen) : null,
-              joinedAt: isoDate,
-              createdAt: isoDate,
-              updatedAt: d.updatedAt ? parseTimestamp(d.updatedAt) : null,
-              initials: d.initials || getInitials(fullName),
-              coins: typeof d.coins === 'number' ? d.coins : typeof d.balance === 'number' ? d.balance : typeof d.tokens === 'number' ? d.tokens : null,
-              rawDoc: d,
-            };
+        firestoreData.sort((a, b) => new Date(b.joinedAt) - new Date(a.joinedAt));
 
-            // Apply any local admin overrides (e.g. edited gender, role, name, phone, coins, etc.)
-            if (overrides[docSnap.id]) {
-              const ov = overrides[docSnap.id];
-              return {
-                ...userObj,
-                ...ov,
-                name: ov.name || userObj.name,
-                fullName: ov.fullName || userObj.fullName,
-                initials: ov.initials || userObj.initials,
-                username: ov.username
-                  ? ov.username.startsWith('@')
-                    ? ov.username
-                    : `@${ov.username}`
-                  : userObj.username,
-                // Coins: prefer override value (admin-set), fall back to Firestore value
-                coins: ov.coins !== undefined ? ov.coins : userObj.coins,
-              };
-            }
-
-            return userObj;
-          });
-
-        // Merge custom locally added users if any
-        const activeCustomUsers = customUsers.filter((u) => !deletedIds.includes(u.id));
-        const mergedAll = [...activeCustomUsers, ...firestoreData];
-
-        // Sort descending by date in memory
-        mergedAll.sort((a, b) => new Date(b.joinedAt) - new Date(a.joinedAt));
-
-        setUsers(mergedAll);
+        setUsers(firestoreData);
         setLoading(false);
         setError(null);
       },
       (err) => {
-        console.warn('Firestore subscription warning:', err);
-        // Fallback to local cache if offline or restricted
-        const overrides = getStoredJson(STORAGE_OVERRIDES_KEY, {});
-        const customUsers = getStoredJson(STORAGE_CUSTOM_KEY, []);
-        if (customUsers.length > 0) {
-          setUsers(customUsers);
-          setLoading(false);
-        } else {
-          setError(err.message);
-          setLoading(false);
-        }
+        console.error('Firestore users listener error:', err);
+        setError(err.message || 'Failed to load users from Firestore.');
+        setLoading(false);
       }
     );
 
     return () => unsubscribe();
   }, []);
 
-  /** New user create with Firestore background sync and local persistence */
   const addUser = useCallback(async (userData) => {
     const name = (userData.fullName || userData.name || 'Member').trim();
-    const rawUser = userData.username?.replace(/^@/, '').trim() || name.toLowerCase().replace(/\s+/g, '');
-    const newId = `user-${Date.now()}`;
+    const rawUser =
+      userData.username?.replace(/^@/, '').trim() ||
+      name.toLowerCase().replace(/\s+/g, '');
+    const phone = (userData.mobile || userData.phone || '').trim();
+    const blocked = (userData.status || 'Active') === 'Blocked';
 
-    const newObj = {
-      id: newId,
+    const docRef = doc(collection(db, 'users'));
+    await setDoc(docRef, {
+      uid: docRef.id,
       fullName: name,
-      name: name,
-      username: `@${rawUser}`,
+      name,
+      username: rawUser,
       email: (userData.email || '').trim(),
-      mobile: (userData.mobile || userData.phone || '').trim(),
-      phone: (userData.mobile || userData.phone || '').trim(),
+      mobile: phone,
+      phone,
       country: (userData.country || 'Pakistan').trim(),
       tagline: (userData.tagline || '').trim(),
       role: userData.role || 'Member',
       status: userData.status || 'Active',
+      isBlocked: blocked,
+      isBanned: blocked,
+      isDisabled: blocked,
+      accountDisabled: blocked,
       gender: userData.gender || 'Male',
       profileImage: (userData.profileImage || '').trim(),
       initials: getInitials(name),
-      createdAt: new Date().toISOString(),
-      joinedAt: new Date().toISOString(),
-    };
+      coins: typeof userData.coins === 'number' ? userData.coins : 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
 
-    // Save locally
-    const customUsers = getStoredJson(STORAGE_CUSTOM_KEY, []);
-    setStoredJson(STORAGE_CUSTOM_KEY, [newObj, ...customUsers]);
-
-    // Update state immediately
-    setUsers((prev) => [newObj, ...prev]);
-
-    // Attempt sync with Firestore in background
-    try {
-      addDoc(collection(db, 'users'), {
-        ...newObj,
-        username: rawUser,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }).catch((err) => {
-        console.info('Firestore addDoc write note (rules protected, saved locally):', err?.message);
-      });
-    } catch {
-      // Handled locally
-    }
-
-    return newId;
+    return docRef.id;
   }, []);
 
-  /** Update existing user (Gender, Role, Status, Name, etc.) */
   const updateUser = useCallback(async (id, updates) => {
+    const firestorePayload = {};
     const name = (updates.fullName || updates.name || '').trim();
-    const cleanData = {};
 
     if (name) {
-      cleanData.name = name;
-      cleanData.fullName = name;
-      cleanData.initials = getInitials(name);
+      firestorePayload.name = name;
+      firestorePayload.fullName = name;
+      firestorePayload.initials = getInitials(name);
     }
     if (updates.username !== undefined) {
-      const u = updates.username.replace(/^@/, '').trim();
-      cleanData.username = `@${u}`;
+      firestorePayload.username = updates.username.replace(/^@/, '').trim();
     }
     if (updates.email !== undefined) {
-      cleanData.email = updates.email.trim();
+      firestorePayload.email = updates.email.trim();
     }
     if (updates.mobile !== undefined || updates.phone !== undefined) {
       const ph = (updates.mobile ?? updates.phone ?? '').toString().trim();
-      cleanData.mobile = ph;
-      cleanData.phone = ph;
+      firestorePayload.mobile = ph;
+      firestorePayload.phone = ph;
     }
     if (updates.country !== undefined) {
-      cleanData.country = updates.country.trim();
+      firestorePayload.country = updates.country.trim();
     }
     if (updates.tagline !== undefined) {
-      cleanData.tagline = updates.tagline.trim();
+      firestorePayload.tagline = updates.tagline.trim();
     }
     if (updates.profileImage !== undefined) {
-      cleanData.profileImage = updates.profileImage.trim();
+      firestorePayload.profileImage = updates.profileImage.trim();
     }
     if (updates.gender !== undefined) {
-      cleanData.gender = updates.gender;
+      firestorePayload.gender = updates.gender;
     }
     if (updates.role !== undefined) {
-      cleanData.role = updates.role;
+      firestorePayload.role = updates.role;
     }
     if (updates.status !== undefined) {
-      cleanData.status = updates.status;
+      const blocked = updates.status === 'Blocked';
+      firestorePayload.status = updates.status;
+      firestorePayload.isBlocked = blocked;
+      firestorePayload.isBanned = blocked;
+      firestorePayload.isDisabled = blocked;
+      firestorePayload.accountDisabled = blocked;
+      if (blocked) {
+        firestorePayload.isOnline = false;
+        firestorePayload.online = false;
+        firestorePayload.blockedAt = serverTimestamp();
+        firestorePayload.blockReason =
+          (updates.blockReason || '').trim() ||
+          'Blocked by administrator';
+      } else {
+        firestorePayload.blockedAt = null;
+        firestorePayload.blockReason = '';
+        firestorePayload.unblockedAt = serverTimestamp();
+      }
     }
     if (updates.coins !== undefined && updates.coins !== '') {
       const coinsVal = Number(updates.coins);
       if (!isNaN(coinsVal) && coinsVal >= 0) {
-        cleanData.coins = coinsVal;
+        firestorePayload.coins = coinsVal;
       }
     }
 
-    // 1. Save to localStorage overrides so it stays permanently even across page reloads
-    const overrides = getStoredJson(STORAGE_OVERRIDES_KEY, {});
-    overrides[id] = { ...(overrides[id] || {}), ...cleanData };
-    setStoredJson(STORAGE_OVERRIDES_KEY, overrides);
+    firestorePayload.updatedAt = serverTimestamp();
 
-    // 2. Update state immediately so UI changes without delay
-    setUsers((prev) =>
-      prev.map((u) => {
-        if (u.id === id) {
-          return {
-            ...u,
-            ...cleanData,
-            name: cleanData.name || u.name,
-            fullName: cleanData.fullName || u.fullName,
-            initials: cleanData.initials || u.initials,
-            username: cleanData.username || u.username,
-          };
-        }
-        return u;
-      })
-    );
-
-    // 3. Attempt write to Firestore using updateDoc (field-level update, avoids full doc rewrite
-    //    which triggers security rule rejections and snapshot reverts)
-    try {
-      const firestorePayload = {};
-      // Only include fields that were actually changed
-      if (cleanData.name !== undefined) firestorePayload.fullName = cleanData.name;
-      if (cleanData.fullName !== undefined) firestorePayload.fullName = cleanData.fullName;
-      if (cleanData.username !== undefined) firestorePayload.username = cleanData.username.replace(/^@/, '');
-      if (cleanData.email !== undefined) firestorePayload.email = cleanData.email;
-      if (cleanData.mobile !== undefined) firestorePayload.mobile = cleanData.mobile;
-      if (cleanData.phone !== undefined) firestorePayload.phone = cleanData.phone;
-      if (cleanData.country !== undefined) firestorePayload.country = cleanData.country;
-      if (cleanData.tagline !== undefined) firestorePayload.tagline = cleanData.tagline;
-      if (cleanData.profileImage !== undefined) firestorePayload.profileImage = cleanData.profileImage;
-      if (cleanData.gender !== undefined) firestorePayload.gender = cleanData.gender;
-      if (cleanData.role !== undefined) firestorePayload.role = cleanData.role;
-      if (cleanData.status !== undefined) {
-        firestorePayload.status = cleanData.status;
-        firestorePayload.isBlocked = cleanData.status === 'Blocked';
-        firestorePayload.isBanned = cleanData.status === 'Blocked';
-      }
-      if (cleanData.coins !== undefined) firestorePayload.coins = cleanData.coins;
-      firestorePayload.updatedAt = serverTimestamp();
-
-      const userRef = doc(db, 'users', id);
-      try {
-        await updateDoc(userRef, firestorePayload);
-      } catch (err) {
-        console.warn('Firestore updateDoc warning:', err?.message);
-      }
-    } catch {
-      // Ignored - data is safely persisted in localStorage
-    }
-
+    await updateDoc(doc(db, 'users', id), firestorePayload);
     return true;
   }, []);
 
-  /** Delete user */
   const deleteUser = useCallback(async (id) => {
-    // 1. Add to deleted IDs list locally
-    const deletedIds = getStoredJson(STORAGE_DELETED_KEY, []);
-    if (!deletedIds.includes(id)) {
-      setStoredJson(STORAGE_DELETED_KEY, [...deletedIds, id]);
-    }
-
-    // 2. Update local state
-    setUsers((prev) => prev.filter((item) => item.id !== id));
-
-    // 3. Attempt Firestore delete in background
-    try {
-      deleteDoc(doc(db, 'users', id)).catch((err) => {
-        console.info('Firestore deleteDoc note (handled locally):', err?.message);
-      });
-    } catch {
-      // Ignored
-    }
+    await deleteDoc(doc(db, 'users', id));
   }, []);
 
-  /** Toggle user Active ↔ Blocked status */
   const toggleBlock = useCallback(
-    async (id) => {
+    async (id, reason = '') => {
       const u = users.find((item) => item.id === id);
-      if (!u) return;
+      if (!u) return null;
       const newStatus = u.status === 'Active' ? 'Blocked' : 'Active';
+      const isBlocking = newStatus === 'Blocked';
 
-      await updateUser(id, { status: newStatus });
+      await updateUser(id, {
+        status: newStatus,
+        ...(isBlocking ? { blockReason: reason } : {}),
+      });
+
+      // Notify mobile app in real time via notifications collection
+      addDoc(collection(db, 'notifications'), {
+        userId: id,
+        type: isBlocking ? 'account_blocked' : 'account_unblocked',
+        title: isBlocking ? 'Account Blocked' : 'Account Restored',
+        body: isBlocking
+          ? reason?.trim() || 'Your account has been blocked by the administrator.'
+          : 'Your account has been unblocked and restored.',
+        isRead: false,
+        read: false,
+        createdAt: serverTimestamp(),
+      }).catch(() => {});
+
       return newStatus;
     },
     [users, updateUser]
@@ -362,15 +272,5 @@ export function UsersProvider({ children }) {
     [users, loading, error, addUser, updateUser, deleteUser, toggleBlock]
   );
 
-  return (
-    <UsersContext.Provider value={value}>{children}</UsersContext.Provider>
-  );
-}
-
-export function useUsers() {
-  const context = useContext(UsersContext);
-  if (!context) {
-    throw new Error('useUsers must be used within a <UsersProvider>.');
-  }
-  return context;
+  return <UsersContext.Provider value={value}>{children}</UsersContext.Provider>;
 }

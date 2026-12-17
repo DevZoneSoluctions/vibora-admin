@@ -8,9 +8,21 @@ const sizeMap = {
   xl: 'w-16 h-16 text-xl',
 };
 
+function resolveImageSrc(src) {
+  if (!src || typeof src !== 'string') return null;
+  if (src.startsWith('http') || src.startsWith('/') || src.startsWith('data:')) {
+    return src;
+  }
+  if (src.startsWith('assets/')) {
+    return `/${src}`;
+  }
+  return null;
+}
+
 export function Avatar({ initials, src, size = 'md', className }) {
-  const [imgErr, setImgErr] = useState(false);
-  const showImage = src && !imgErr && (src.startsWith('http') || src.startsWith('/'));
+  const [failedSrc, setFailedSrc] = useState(null);
+  const resolvedSrc = resolveImageSrc(src);
+  const showImage = Boolean(resolvedSrc && failedSrc !== resolvedSrc);
 
   return (
     <div
@@ -23,9 +35,9 @@ export function Avatar({ initials, src, size = 'md', className }) {
     >
       {showImage ? (
         <img
-          src={src}
+          src={resolvedSrc}
           alt={initials || 'User'}
-          onError={() => setImgErr(true)}
+          onError={() => setFailedSrc(resolvedSrc)}
           className="w-full h-full object-cover"
         />
       ) : (

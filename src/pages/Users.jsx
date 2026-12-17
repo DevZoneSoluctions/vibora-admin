@@ -7,7 +7,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { useUsers } from '../context/UsersContext';
+import { useUsers } from '../hooks/useUsers';
 import { Avatar } from '../components/ui/Avatar';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
@@ -39,10 +39,6 @@ import {
   Layers,
   Heart,
   UserX,
-  FileCode,
-  ChevronDown,
-  ChevronUp,
-  MessageSquare,
   Coins,
   ChevronLeft,
   ChevronRight,
@@ -65,50 +61,6 @@ const EMPTY_FORM = {
   role: 'Member',
   status: 'Active',
 };
-
-// Seed groups matching user's Firestore console
-const SEED_GROUPS = [
-  {
-    id: '0RRABDoPqVQjU4AT2TBG',
-    name: 'Vibora Official Community',
-    description: 'this is the first 🥇',
-    admins: ['wGQhKCoa8nNBs2mQxuLCLaYSBpf1'],
-    announcementOnly: false,
-    deliveredAt: {
-      WgkkvV8JeuggtBfkPm7OtyDXIsA2: '2026-10-18T08:30:20.000Z',
-      XFnBMzUwrXPHwoR1if9vmipvv8t2: '2026-10-18T08:53:25.000Z',
-      wGQhKCoa8nNBs2mQxuLCLaYSBpf1: '2026-10-18T13:25:10.000Z',
-    },
-    members: [
-      'wGQhKCoa8nNBs2mQxuLCLaYSBpf1',
-      'WgkkvV8JeuggtBfkPm7OtyDXIsA2',
-      'XFnBMzUwrXPHwoR1if9vmipvv8t2',
-    ],
-    createdAt: '2026-10-17T17:59:48.000Z',
-    lastAt: '2026-10-18T08:30:25.000Z',
-  },
-  {
-    id: 'rPNDMJWalKpu3ixk0XCk',
-    name: 'Vibora VIP & Announcements',
-    description: 'Official announcements, release updates and general community chat',
-    admins: ['3tHC5MP96eYC578dRSe9VtJwJe12', 'IKJcBGjFjKdAeYgm3so6DOSSwAK2'],
-    announcementOnly: true,
-    deliveredAt: {
-      '3tHC5MP96eYC578dRSe9VtJwJe12': '2026-10-18T10:00:00.000Z',
-      IKJcBGjFjKdAeYgm3so6DOSSwAK2: '2026-10-18T10:05:00.000Z',
-      '9oD371eQi6OvdqOC9nxyfZJDioL2': '2026-10-18T10:10:00.000Z',
-      UqBMTseDPYhAJ8dqj39Q9RaoLp73: '2026-10-18T10:15:00.000Z',
-    },
-    members: [
-      '3tHC5MP96eYC578dRSe9VtJwJe12',
-      'IKJcBGjFjKdAeYgm3so6DOSSwAK2',
-      '9oD371eQi6OvdqOC9nxyfZJDioL2',
-      'UqBMTseDPYhAJ8dqj39Q9RaoLp73',
-    ],
-    createdAt: '2026-10-18T05:20:10.000Z',
-    lastAt: '2026-10-18T13:45:00.000Z',
-  },
-];
 
 function validate(form) {
   const errors = {};
@@ -155,61 +107,57 @@ function ViewUserModal({ user, isOpen, onClose, allUsers, groups }) {
   const [copiedField, setCopiedField] = useState(null);
   const [chatFriendUids, setChatFriendUids] = useState([]);
   const [blockedSubUids, setBlockedSubUids] = useState([]);
-  const [loadingRelations, setLoadingRelations] = useState(false);
+  const [loadingRelations, setLoadingRelations] = useState(true);
 
-  useEffect(() => {
-    if (isOpen) {
-      setActiveTab('profile');
-    }
-  }, [isOpen]);
-
-  // Fetch real friends & blocked from Firestore when modal opens (browser is authenticated)
+  // Fetch real friends & blocked from Firestore when modal opens
   useEffect(() => {
     if (!isOpen || !user) return;
+    let cancelled = false;
     const uid = user.uid || user.id;
-    setLoadingRelations(true);
-    setChatFriendUids([]);
-    setBlockedSubUids([]);
 
     // Fetch chats where this user is a participant (private 1-to-1 chats = friends)
     const fetchRelations = async () => {
+      const friendUidsFromChats = [];
+      let blockedIds = [];
+
       try {
-        // Try chats collection — look for docs where participants array contains user's uid
         const chatsQuery = query(
           collection(db, 'chats'),
           where('participants', 'array-contains', uid)
         );
         const chatsSnap = await getDocs(chatsQuery);
-        const friendUidsFromChats = [];
         chatsSnap.forEach((chatDoc) => {
           const data = chatDoc.data();
           const participants = data.participants || data.members || [];
-          // Only include 1-to-1 chats (2 participants = private chat = friend)
           if (participants.length === 2) {
             const otherUid = participants.find((p) => p !== uid);
             if (otherUid) friendUidsFromChats.push(otherUid);
           }
         });
-        setChatFriendUids(friendUidsFromChats);
       } catch {
         // chats collection not accessible — fallback to empty
       }
 
-      // Try blocked subcollection on user doc
       try {
         const blockedSnap = await getDocs(
           collection(db, 'users', uid, 'blocked')
         );
-        const ids = blockedSnap.docs.map((d) => d.id);
-        setBlockedSubUids(ids);
+        blockedIds = blockedSnap.docs.map((d) => d.id);
       } catch {
         // not accessible
       }
 
-      setLoadingRelations(false);
+      if (!cancelled) {
+        setChatFriendUids(friendUidsFromChats);
+        setBlockedSubUids(blockedIds);
+        setLoadingRelations(false);
+      }
     };
 
     fetchRelations();
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, user]);
 
   if (!user) return null;
@@ -223,7 +171,6 @@ function ViewUserModal({ user, isOpen, onClose, allUsers, groups }) {
 
   const isOnline = Boolean(user.isOnline);
   const raw = user.rawDoc || {};
-  const userUid = user.uid || user.id;
 
   // 1. Groups — from real Firestore groups collection (real-time subscription)
   const userGroups = groups.filter((g) => {
@@ -649,30 +596,25 @@ function ViewUserModal({ user, isOpen, onClose, allUsers, groups }) {
 
 // ── 2. Dedicated Edit User Modal (Strictly Edit Only) ─────────────────────────
 function EditUserModal({ user, isOpen, onClose, onSave }) {
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm] = useState(() =>
+    user
+      ? {
+          name: user.name || user.fullName || '',
+          username: (user.username || '').replace(/^@/, ''),
+          email: user.email || '',
+          mobile: user.mobile || user.phone || '',
+          country: user.country || 'Pakistan',
+          profileImage: user.profileImage || '',
+          gender: user.gender || 'Male',
+          role: user.role || 'Member',
+          status: user.status || 'Active',
+          coins: user.coins !== null && user.coins !== undefined ? String(user.coins) : '',
+        }
+      : EMPTY_FORM
+  );
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [serverError, setServerError] = useState('');
-
-  useEffect(() => {
-    if (isOpen && user) {
-      setForm({
-        name: user.name || user.fullName || '',
-        username: (user.username || '').replace(/^@/, ''),
-        email: user.email || '',
-        mobile: user.mobile || user.phone || '',
-        country: user.country || 'Pakistan',
-        profileImage: user.profileImage || '',
-        gender: user.gender || 'Male',
-        role: user.role || 'Member',
-        status: user.status || 'Active',
-        coins: user.coins !== null && user.coins !== undefined ? String(user.coins) : '',
-      });
-      setErrors({});
-      setServerError('');
-      setIsSubmitting(false);
-    }
-  }, [isOpen, user]);
 
   function handleChange(field, value) {
     setForm((p) => ({ ...p, [field]: value }));
@@ -916,15 +858,6 @@ function AddUserModal({ isOpen, onClose, onAdd }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [serverError, setServerError] = useState('');
 
-  useEffect(() => {
-    if (isOpen) {
-      setForm(EMPTY_FORM);
-      setErrors({});
-      setServerError('');
-      setIsSubmitting(false);
-    }
-  }, [isOpen]);
-
   function handleChange(field, value) {
     setForm((p) => ({ ...p, [field]: value }));
     if (errors[field]) setErrors((p) => ({ ...p, [field]: '' }));
@@ -1121,15 +1054,107 @@ function AddUserModal({ isOpen, onClose, onAdd }) {
   );
 }
 
+function BlockConfirmModal({ user, isOpen, onClose, onConfirm }) {
+  const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  if (!isOpen || !user) return null;
+  const isBlocking = user.status !== 'Blocked';
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      await onConfirm(user, reason.trim());
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={isBlocking ? 'Block & Suspend Account' : 'Unblock & Restore Account'}
+      className="max-w-md"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div
+          className={`p-3.5 rounded-xl border text-xs leading-relaxed ${
+            isBlocking
+              ? 'bg-red-500/10 border-red-500/30 text-red-200'
+              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+          }`}
+        >
+          {isBlocking ? (
+            <>
+              Blocking <strong>{user.name}</strong> will immediately disable their account in Firestore
+              and block their app access in real time.
+            </>
+          ) : (
+            <>
+              Unblocking <strong>{user.name}</strong> will immediately restore their account and app access.
+            </>
+          )}
+        </div>
+
+        {isBlocking && (
+          <div className="space-y-1.5">
+            <label htmlFor="block-reason" className="text-xs font-semibold text-text-muted">
+              Reason (optional — shown to user)
+            </label>
+            <textarea
+              id="block-reason"
+              rows={3}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="e.g. Violation of community guidelines"
+              className="w-full bg-white/5 border border-border text-text rounded-xl px-3.5 py-2.5 text-sm placeholder:text-text-muted/40 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all"
+            />
+          </div>
+        )}
+
+        <div className="flex gap-3 pt-1">
+          <Button
+            variant="secondary"
+            className="flex-1"
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant={isBlocking ? 'danger' : 'success'}
+            className="flex-1"
+            type="submit"
+            disabled={submitting}
+          >
+            {submitting
+              ? isBlocking
+                ? 'Blocking...'
+                : 'Unblocking...'
+              : isBlocking
+              ? 'Block Account'
+              : 'Unblock Account'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 // ── Main Users Page ──────────────────────────────────────────────────────────
 export default function Users() {
   const { users, loading, error, addUser, updateUser, deleteUser, toggleBlock } = useUsers();
 
-  const [groups, setGroups] = useState(SEED_GROUPS);
+  const [groups, setGroups] = useState([]);
   const [search, setSearch] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [viewTarget, setViewTarget] = useState(null); // purely View
   const [editTarget, setEditTarget] = useState(null); // purely Edit
+  const [blockTarget, setBlockTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   const [toast, setToast] = useState(null);
@@ -1147,26 +1172,23 @@ export default function Users() {
     const unsubscribe = onSnapshot(
       colRef,
       (snapshot) => {
-        if (!snapshot.empty) {
-          const data = snapshot.docs.map((d) => {
-            const item = d.data();
-            return {
-              id: d.id,
-              name: item.name || item.title || `Group #${d.id.slice(0, 5)}`,
-              description: item.description || '',
-              admins: Array.isArray(item.admins) ? item.admins : [],
-              announcementOnly: Boolean(item.announcementOnly),
-              deliveredAt: item.deliveredAt || {},
-              members: Array.isArray(item.members) ? item.members : Object.keys(item.deliveredAt || {}),
-              createdAt: item.createdAt,
-            };
-          });
-          setGroups(data);
-        }
+        const data = snapshot.docs.map((d) => {
+          const item = d.data();
+          return {
+            id: d.id,
+            name: item.name || item.title || `Group #${d.id.slice(0, 5)}`,
+            description: item.description || '',
+            admins: Array.isArray(item.admins) ? item.admins : [],
+            announcementOnly: Boolean(item.announcementOnly),
+            deliveredAt: item.deliveredAt || {},
+            members: Array.isArray(item.members) ? item.members : Object.keys(item.deliveredAt || {}),
+            createdAt: item.createdAt,
+          };
+        });
+        setGroups(data);
       },
       () => {
-        // Fallback to seed groups
-        setGroups(SEED_GROUPS);
+        setGroups([]);
       }
     );
     return () => unsubscribe();
@@ -1188,23 +1210,13 @@ export default function Users() {
   }, [users, search]);
 
   // ── Pagination State (Default 100 users per page, scalable for lifetime data) ──
-  const [currentPage, setCurrentPage] = useState(1);
+  const [currentPageState, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(100);
   const [jumpPageInput, setJumpPageInput] = useState('');
 
-  // Reset to first page whenever search query changes
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [search]);
-
   // Total pages and safe clamping
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-
-  useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(totalPages);
-    }
-  }, [totalPages, currentPage]);
+  const currentPage = Math.min(currentPageState, totalPages);
 
   const startIndex = (currentPage - 1) * pageSize;
   const endIndex = Math.min(startIndex + pageSize, filtered.length);
@@ -1239,11 +1251,17 @@ export default function Users() {
     showToast(`User added successfully!`, 'success');
   }
 
-  async function handleToggleBlock(user) {
+  function handleToggleBlock(user) {
+    setBlockTarget(user);
+  }
+
+  async function handleConfirmBlock(user, reason) {
     try {
-      const nextStatus = await toggleBlock(user.id);
+      const nextStatus = await toggleBlock(user.id, reason);
       showToast(
-        `${user.name} is now ${nextStatus}.`,
+        nextStatus === 'Blocked'
+          ? `${user.name} blocked & account suspended in real time.`
+          : `${user.name} is now Active.`,
         nextStatus === 'Blocked' ? 'warning' : 'success'
       );
     } catch {
@@ -1320,7 +1338,10 @@ export default function Users() {
           <input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setCurrentPage(1);
+            }}
             placeholder="Search by name, username, email, country, phone…"
             aria-label="Search users"
             className="w-full bg-surface border border-border text-text text-sm rounded-xl pl-10 pr-9 py-2.5 placeholder:text-text-muted/50 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all shadow-sm"
@@ -1819,30 +1840,49 @@ export default function Users() {
       )}
 
       {/* ── 1. Pure View Modal (Read Only with Profile, Friends, Groups, Blocked tabs) ── */}
-      <ViewUserModal
-        user={viewTarget}
-        isOpen={!!viewTarget}
-        onClose={() => setViewTarget(null)}
-        allUsers={users}
-        groups={groups}
-      />
+      {viewTarget && (
+        <ViewUserModal
+          key={viewTarget.id}
+          user={viewTarget}
+          isOpen
+          onClose={() => setViewTarget(null)}
+          allUsers={users}
+          groups={groups}
+        />
+      )}
 
       {/* ── 2. Pure Edit Modal (Edit Only) ── */}
-      <EditUserModal
-        user={editTarget}
-        isOpen={!!editTarget}
-        onClose={() => setEditTarget(null)}
-        onSave={handleUpdateUser}
-      />
+      {editTarget && (
+        <EditUserModal
+          key={editTarget.id}
+          user={editTarget}
+          isOpen
+          onClose={() => setEditTarget(null)}
+          onSave={handleUpdateUser}
+        />
+      )}
 
       {/* ── 3. Add User Modal ── */}
-      <AddUserModal
-        isOpen={addOpen}
-        onClose={() => setAddOpen(false)}
-        onAdd={handleAddUser}
-      />
+      {addOpen && (
+        <AddUserModal
+          isOpen
+          onClose={() => setAddOpen(false)}
+          onAdd={handleAddUser}
+        />
+      )}
 
-      {/* ── 4. Delete Confirmation Dialog ── */}
+      {/* ── 4. Block / Unblock Confirmation Dialog ── */}
+      {blockTarget && (
+        <BlockConfirmModal
+          key={blockTarget.id}
+          user={blockTarget}
+          isOpen
+          onClose={() => setBlockTarget(null)}
+          onConfirm={handleConfirmBlock}
+        />
+      )}
+
+      {/* ── 5. Delete Confirmation Dialog ── */}
       <ConfirmDialog
         isOpen={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}

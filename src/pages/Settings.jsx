@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { doc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore';
 import {
   User,
   Lock,
@@ -6,56 +7,91 @@ import {
   CheckCircle2,
   Bell,
   ShieldCheck,
-  Moon,
   Sparkles,
-  Camera,
   KeyRound,
+  Loader2,
 } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { db } from '../firebase';
+import { useAuth } from '../hooks/useAuth';
 import { Avatar } from '../components/ui/Avatar';
 import { cn } from '../lib/cn';
 
 export default function Settings() {
-  const { user, login } = useAuth();
+  const { user, updateAdminProfile, changeAdminPassword } = useAuth();
 
   // Profile Form
   const [form, setForm] = useState({
     name: user?.name || 'Admin',
-    email: user?.email || 'admin@vibora.com',
+    email: user?.email || '',
     profileImage: user?.profileImage || '',
   });
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState('');
 
   // Password Form
   const [passwordForm, setPasswordForm] = useState({
     currentPassword: '',
     newPassword: '',
   });
+  const [savingPassword, setSavingPassword] = useState(false);
 
-  // System Toggles
+  // System Toggles (synced with Firestore settings/platform)
   const [notifications, setNotifications] = useState(true);
   const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [prefsError, setPrefsError] = useState('');
 
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [passwordSuccess, setPasswordSuccess] = useState(false);
   const [passwordError, setPasswordError] = useState('');
 
-  function handleProfileSave(e) {
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, 'settings', 'platform'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          if (typeof data.notifications === 'boolean') {
+            setNotifications(data.notifications);
+          }
+          if (typeof data.maintenanceMode === 'boolean') {
+            setMaintenanceMode(data.maintenanceMode);
+          }
+        }
+        setPrefsError('');
+      },
+      (err) => {
+        setPrefsError(err?.message || 'Unable to sync platform settings from Firestore.');
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  async function handleProfileSave(e) {
     e.preventDefault();
-    const updated = {
-      ...user,
-      name: form.name.trim() || 'Admin',
-      email: form.email.trim(),
-      profileImage: form.profileImage.trim(),
-      initials: (form.name.trim() || 'AD').slice(0, 2).toUpperCase(),
-    };
-    login(updated);
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 2500);
+    setProfileError('');
+    setSavingProfile(true);
+    try {
+      await updateAdminProfile({
+        name: form.name.trim() || 'Admin',
+        email: form.email.trim(),
+        profileImage: form.profileImage.trim(),
+      });
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 2500);
+    } catch (err) {
+      setProfileError(err?.message || 'Failed to save profile to Firebase.');
+    } finally {
+      setSavingProfile(false);
+    }
   }
 
-  function handlePasswordChange(e) {
+  async function handlePasswordChange(e) {
     e.preventDefault();
     setPasswordError('');
+    if (!passwordForm.currentPassword) {
+      setPasswordError('Please enter your current password.');
+      return;
+    }
     if (!passwordForm.newPassword) {
       setPasswordError('Please enter a new password.');
       return;
@@ -64,9 +100,42 @@ export default function Settings() {
       setPasswordError('Password must be at least 6 characters.');
       return;
     }
-    setPasswordSuccess(true);
-    setPasswordForm({ currentPassword: '', newPassword: '' });
-    setTimeout(() => setPasswordSuccess(false), 2500);
+
+    setSavingPassword(true);
+    try {
+      await changeAdminPassword(passwordForm.currentPassword, passwordForm.newPassword);
+      setPasswordSuccess(true);
+      setPasswordForm({ currentPassword: '', newPassword: '' });
+      setTimeout(() => setPasswordSuccess(false), 2500);
+    } catch (err) {
+      if (err?.code === 'auth/wrong-password' || err?.code === 'auth/invalid-credential') {
+        setPasswordError('Current password is incorrect.');
+      } else if (err?.code === 'auth/requires-recent-login') {
+        setPasswordError('Please sign out and sign back in before changing your password.');
+      } else {
+        setPasswordError(err?.message || 'Failed to update password in Firebase Auth.');
+      }
+    } finally {
+      setSavingPassword(false);
+    }
+  }
+
+  async function togglePlatformSetting(key, nextValue) {
+    setPrefsError('');
+    if (key === 'notifications') setNotifications(nextValue);
+    if (key === 'maintenanceMode') setMaintenanceMode(nextValue);
+
+    try {
+      await setDoc(
+        doc(db, 'settings', 'platform'),
+        { [key]: nextValue, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+    } catch (err) {
+      if (key === 'notifications') setNotifications(!nextValue);
+      if (key === 'maintenanceMode') setMaintenanceMode(!nextValue);
+      setPrefsError(err?.message || 'Failed to update platform setting in Firestore.');
+    }
   }
 
   return (
@@ -78,12 +147,12 @@ export default function Settings() {
             Settings
           </h1>
           <p className="text-xs sm:text-sm text-text-muted mt-0.5">
-            Manage your admin profile, credentials, and platform preferences.
+            Manage your Firebase admin profile, credentials, and Firestore platform preferences.
           </p>
         </div>
         <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/[0.04] border border-border text-xs text-text-muted">
           <ShieldCheck className="w-4 h-4 text-primary" />
-          <span>Super Admin</span>
+          <span>{user?.role || 'Super Admin'}</span>
         </div>
       </div>
 
@@ -95,14 +164,20 @@ export default function Settings() {
           </div>
           <div>
             <h2 className="text-base font-bold text-white">Admin Profile</h2>
-            <p className="text-xs text-text-muted">Update your display information and avatar</p>
+            <p className="text-xs text-text-muted">Synced with Firebase Authentication &amp; Firestore</p>
           </div>
         </div>
 
         {savedSuccess && (
           <div className="mb-5 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold flex items-center gap-2 animate-fade-in">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            Profile updated successfully!
+            Profile saved to Firebase successfully!
+          </div>
+        )}
+
+        {profileError && (
+          <div className="mb-5 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs font-semibold animate-fade-in">
+            {profileError}
           </div>
         )}
 
@@ -120,7 +195,7 @@ export default function Settings() {
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-bold text-white truncate">{form.name || 'Admin User'}</p>
-              <p className="text-xs text-text-muted truncate">{form.email || 'admin@vibora.com'}</p>
+              <p className="text-xs text-text-muted truncate">{form.email || user?.email || '—'}</p>
             </div>
           </div>
 
@@ -145,21 +220,20 @@ export default function Settings() {
               <input
                 type="email"
                 value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                placeholder="admin@vibora.com"
-                className="w-full px-4 py-2.5 rounded-xl bg-white/[0.04] border border-border text-text text-sm focus:outline-none focus:border-primary/60 transition-all"
+                readOnly
+                className="w-full px-4 py-2.5 rounded-xl bg-white/[0.02] border border-border text-text-muted text-sm cursor-not-allowed"
               />
             </div>
           </div>
 
-
           <div className="flex justify-end pt-2">
             <button
               type="submit"
-              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#d946ef] to-[#ec4899] text-white text-xs font-bold shadow-lg shadow-pink-500/25 hover:scale-102 active:scale-98 transition-all cursor-pointer"
+              disabled={savingProfile}
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#d946ef] to-[#ec4899] text-white text-xs font-bold shadow-lg shadow-pink-500/25 hover:scale-102 active:scale-98 transition-all cursor-pointer disabled:opacity-60"
             >
-              <Save className="w-3.5 h-3.5" />
-              Save Changes
+              {savingProfile ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              {savingProfile ? 'Saving...' : 'Save Changes'}
             </button>
           </div>
         </form>
@@ -173,14 +247,14 @@ export default function Settings() {
           </div>
           <div>
             <h2 className="text-base font-bold text-white">Change Password</h2>
-            <p className="text-xs text-text-muted">Update your administrator sign-in password</p>
+            <p className="text-xs text-text-muted">Update your Firebase Authentication sign-in password</p>
           </div>
         </div>
 
         {passwordSuccess && (
           <div className="mb-4 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold flex items-center gap-2 animate-fade-in">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            Password updated successfully!
+            Password updated in Firebase Auth successfully!
           </div>
         )}
 
@@ -222,19 +296,30 @@ export default function Settings() {
           <div className="flex justify-end pt-1">
             <button
               type="submit"
-              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-border text-white text-xs font-bold transition-all cursor-pointer"
+              disabled={savingPassword}
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-border text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
             >
-              <KeyRound className="w-3.5 h-3.5 text-secondary" />
-              Update Password
+              {savingPassword ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-secondary" />
+              ) : (
+                <KeyRound className="w-3.5 h-3.5 text-secondary" />
+              )}
+              {savingPassword ? 'Updating...' : 'Update Password'}
             </button>
           </div>
         </form>
       </div>
 
-      {/* ── 3. Quick System Preferences (Main switches only) ── */}
+      {/* ── 3. Quick System Preferences (Synced with Firestore) ── */}
       <div className="bg-surface border border-border rounded-2xl p-6 shadow-xl">
         <h2 className="text-base font-bold text-white mb-1">Platform Preferences</h2>
-        <p className="text-xs text-text-muted mb-4">Essential settings for system behavior</p>
+        <p className="text-xs text-text-muted mb-4">Synced live with Firestore (settings/platform)</p>
+
+        {prefsError && (
+          <div className="mb-4 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs font-semibold">
+            {prefsError}
+          </div>
+        )}
 
         <div className="space-y-3">
           {/* Notifications Toggle */}
@@ -250,7 +335,7 @@ export default function Settings() {
             </div>
             <button
               type="button"
-              onClick={() => setNotifications(!notifications)}
+              onClick={() => togglePlatformSetting('notifications', !notifications)}
               className={cn(
                 'w-11 h-6 rounded-full transition-colors relative cursor-pointer',
                 notifications ? 'bg-primary' : 'bg-white/10'
@@ -278,7 +363,7 @@ export default function Settings() {
             </div>
             <button
               type="button"
-              onClick={() => setMaintenanceMode(!maintenanceMode)}
+              onClick={() => togglePlatformSetting('maintenanceMode', !maintenanceMode)}
               className={cn(
                 'w-11 h-6 rounded-full transition-colors relative cursor-pointer',
                 maintenanceMode ? 'bg-amber-500' : 'bg-white/10'

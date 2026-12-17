@@ -14,7 +14,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { useUsers } from '../context/UsersContext';
+import { useUsers } from '../hooks/useUsers';
 import {
   Send,
   Search,
@@ -44,7 +44,6 @@ import {
   User,
   Trash2,
   Eraser,
-  ShieldX,
   MoreVertical,
 } from 'lucide-react';
 import { cn } from '../lib/cn';
@@ -480,7 +479,7 @@ function compressImage(file, maxWidth = 1000, quality = 0.82) {
 }
 
 // ── Message Action Toolbar (Sleek WhatsApp / Telegram style on hover) ────────
-function MessageActionToolbar({ msg, onReply, onDelete, isAdmin }) {
+function MessageActionToolbar({ msg, onReply, onDelete }) {
   const [copied, setCopied] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -634,7 +633,7 @@ function Bubble({ msg, isAdmin, onReply, onDelete }) {
           </div>
         </div>
 
-        <MessageActionToolbar msg={msg} onReply={onReply} onDelete={onDelete} isAdmin={isAdmin} />
+        <MessageActionToolbar msg={msg} onReply={onReply} onDelete={onDelete} />
       </div>
     );
   }
@@ -662,7 +661,7 @@ function Bubble({ msg, isAdmin, onReply, onDelete }) {
         </div>
       </div>
 
-      <MessageActionToolbar msg={msg} onReply={onReply} onDelete={onDelete} isAdmin={isAdmin} />
+      <MessageActionToolbar msg={msg} onReply={onReply} onDelete={onDelete} />
     </div>
   );
 }
@@ -695,7 +694,8 @@ export default function CommunityInbox() {
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [copiedRule, setCopiedRule] = useState(false);
   const [toast, setToast] = useState('');
-  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [loadedForUserId, setLoadedForUserId] = useState(null);
+  const loadingMessages = Boolean(activeUserId && loadedForUserId !== activeUserId);
 
   // Active subcollection listeners cleanup refs
   const msgUnsubRef = useRef(null);
@@ -765,8 +765,6 @@ export default function CommunityInbox() {
 
     if (!activeUserId) return;
 
-    setLoadingMessages(true);
-
     // Listen to messages subcollection
     const msgRef = query(
       collection(db, 'userspurchases', activeUserId, 'messages'),
@@ -802,7 +800,7 @@ export default function CommunityInbox() {
         });
 
         setUserMessages((prev) => ({ ...prev, [activeUserId]: msgs }));
-        setLoadingMessages(false);
+        setLoadedForUserId(activeUserId);
         setFirestoreStatus('connected');
       },
       (err) => {
@@ -830,8 +828,8 @@ export default function CommunityInbox() {
             };
           }).sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
           setUserMessages((prev) => ({ ...prev, [activeUserId]: msgs }));
-          setLoadingMessages(false);
-        }, () => setLoadingMessages(false));
+          setLoadedForUserId(activeUserId);
+        }, () => setLoadedForUserId(activeUserId));
       }
     );
 
@@ -1317,7 +1315,7 @@ export default function CommunityInbox() {
   const [showClearConfirm, setShowClearConfirm] = useState(null); // 'messages' | 'full'
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
 
-  const handleClearMessages = useCallback(async () => {
+  const handleClearMessages = async () => {
     if (!activeUserId) return;
     setShowClearConfirm(null);
     try {
@@ -1334,10 +1332,10 @@ export default function CommunityInbox() {
       setToast('Clear failed – check Firestore rules');
       setTimeout(() => setToast(''), 3000);
     }
-  }, [activeUserId]);
+  };
 
   // ── 11d. Clear full user file: messages + requests subcollections ───────────
-  const handleClearUserFile = useCallback(async () => {
+  const handleClearUserFile = async () => {
     if (!activeUserId) return;
     setShowClearConfirm(null);
     try {
@@ -1375,7 +1373,7 @@ export default function CommunityInbox() {
       setToast('Clear failed – check Firestore rules');
       setTimeout(() => setToast(''), 3000);
     }
-  }, [activeUserId]);
+  };
 
   function copyRuleSnippet() {
     const rule = `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /{document=**} {\n      allow read, write: if true;\n    }\n  }\n}`;
@@ -1424,10 +1422,6 @@ export default function CommunityInbox() {
 
   // Lazy limit for lifetime performance — prevents rendering thousands of DOM nodes at once
   const [threadLimit, setThreadLimit] = useState(50);
-
-  useEffect(() => {
-    setThreadLimit(50);
-  }, [search, filterType]);
 
   const filteredPurchases = useMemo(() => {
     return enrichedPurchases.filter((p) => {
@@ -1665,7 +1659,10 @@ service cloud.firestore {
               <input
                 type="text"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setThreadLimit(50);
+                }}
                 placeholder="Search user, ID or coins…"
                 className="w-full pl-9 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-border text-text text-xs placeholder:text-zinc-500 focus:outline-none focus:border-primary/70 transition-all font-medium"
               />
@@ -1680,7 +1677,10 @@ service cloud.firestore {
               ].map((f) => (
                 <button
                   key={f.id}
-                  onClick={() => setFilterType(f.id)}
+                  onClick={() => {
+                    setFilterType(f.id);
+                    setThreadLimit(50);
+                  }}
                   className={cn(
                     'px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border whitespace-nowrap',
                     filterType === f.id

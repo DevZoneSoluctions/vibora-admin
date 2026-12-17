@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 
 const PARTICLES = [
   { size: 2, top: 12, left: 8,  color: '#5b8def', dur: 2.1 },

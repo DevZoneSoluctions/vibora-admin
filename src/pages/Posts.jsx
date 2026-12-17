@@ -4,9 +4,11 @@ import {
   onSnapshot,
   deleteDoc,
   doc,
+  query,
+  where,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { useUsers } from '../context/UsersContext';
+import { useUsers } from '../hooks/useUsers';
 import { Avatar } from '../components/ui/Avatar';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
@@ -30,14 +32,11 @@ import {
   Sparkles,
   RefreshCw,
   User,
-  ShieldCheck,
   Layers,
   AlertCircle,
   Maximize2,
-  FileText,
   Filter,
   X,
-  Share2,
 } from 'lucide-react';
 import { cn } from '../lib/cn';
 
@@ -154,38 +153,63 @@ export default function Posts() {
 
   // Real-time Firestore Posts Listener
   useEffect(() => {
-    setLoading(true);
+    let fallbackUnsub = null;
     const colRef = collection(db, 'posts');
+
+    const mapDocs = (snapshot) =>
+      snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        const iso = parseTimestamp(d.createdAt);
+        return {
+          id: docSnap.id,
+          authorUid: d.authorUid || '',
+          caption: d.caption ?? '',
+          mediaType: d.mediaType || 'image',
+          mediaUrl: d.mediaUrl || '',
+          visibility: d.visibility || 'public',
+          createdAtIso: iso,
+          rawDoc: d,
+        };
+      });
 
     const unsubscribe = onSnapshot(
       colRef,
       (snapshot) => {
-        const loaded = snapshot.docs.map((docSnap) => {
-          const d = docSnap.data();
-          const iso = parseTimestamp(d.createdAt);
-          return {
-            id: docSnap.id,
-            authorUid: d.authorUid || '',
-            caption: d.caption ?? '',
-            mediaType: d.mediaType || 'image',
-            mediaUrl: d.mediaUrl || '',
-            visibility: d.visibility || 'public',
-            createdAtIso: iso,
-            rawDoc: d,
-          };
-        });
-        setPosts(loaded);
+        setPosts(mapDocs(snapshot));
         setLoading(false);
         setError(null);
       },
       (err) => {
+        if (err.code === 'permission-denied') {
+          // Fallback to public posts when Firestore rules restrict private posts to friends/authors
+          const publicQuery = query(colRef, where('visibility', '==', 'public'));
+          fallbackUnsub = onSnapshot(
+            publicQuery,
+            (pubSnap) => {
+              setPosts(mapDocs(pubSnap));
+              setLoading(false);
+              setError(null);
+            },
+            (pubErr) => {
+              console.error('Firestore public posts listener error:', pubErr);
+              setError(
+                'Firestore Rules: Posts read blocked. Publish the updated firestore.rules in Firebase Console.'
+              );
+              setLoading(false);
+            }
+          );
+          return;
+        }
         console.error('Firestore posts listener error:', err);
         setError(err.message || 'Failed to fetch posts from Firebase.');
         setLoading(false);
       }
     );
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribe();
+      if (fallbackUnsub) fallbackUnsub();
+    };
   }, []);
 
   // Map users for fast lookup by uid or id

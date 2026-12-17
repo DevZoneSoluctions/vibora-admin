@@ -15,7 +15,7 @@ import {
   Calendar,
   ExternalLink,
 } from 'lucide-react';
-import { useUsers } from '../context/UsersContext';
+import { useUsers } from '../hooks/useUsers';
 import { Avatar } from '../components/ui/Avatar';
 import { Badge } from '../components/ui/Badge';
 import { Modal } from '../components/ui/Modal';

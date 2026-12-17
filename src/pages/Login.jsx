@@ -1,13 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../hooks/useAuth';
 import { cn } from '../lib/cn';
 import LoadingScreen from '../components/LoadingScreen';
-
-// Authorized Admin Credentials (can also be overridden in deploy via Vite env vars)
-const AUTHORIZED_EMAIL = (import.meta.env?.VITE_ADMIN_EMAIL || 'admin@vibora.com').trim().toLowerCase();
-const AUTHORIZED_PASSWORD = (import.meta.env?.VITE_ADMIN_PASSWORD || 'admin123').trim();
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -27,7 +23,13 @@ export default function Login() {
     }
   }, [isAuthenticated, navigate]);
 
-  function handleSubmit(e) {
+  function triggerShake(message) {
+    setError(message);
+    setShake(true);
+    setTimeout(() => setShake(false), 500);
+  }
+
+  async function handleSubmit(e) {
     e.preventDefault();
     setError('');
 
@@ -35,46 +37,23 @@ export default function Login() {
     const cleanPass = password.trim();
 
     if (!cleanEmail) {
-      setError('Please enter your admin email.');
-      setShake(true);
-      setTimeout(() => setShake(false), 500);
+      triggerShake('Please enter your admin email.');
       return;
     }
     if (!cleanPass) {
-      setError('Please enter your password.');
-      setShake(true);
-      setTimeout(() => setShake(false), 500);
-      return;
-    }
-
-    // Strict Admin Credentials Verification
-    if (cleanEmail !== AUTHORIZED_EMAIL || cleanPass !== AUTHORIZED_PASSWORD) {
-      setError('Invalid email or password. Only the authorized administrator account can log in.');
-      setShake(true);
-      setTimeout(() => setShake(false), 500);
+      triggerShake('Please enter your password.');
       return;
     }
 
     setLoading(true);
-
-    setTimeout(() => {
-      const username = cleanEmail.split('@')[0] || 'admin';
-      const displayName = 'Vibora Administrator';
-
-      const authenticatedUser = {
-        name: displayName,
-        username: `@${username}`,
-        email: cleanEmail,
-        role: 'Super Admin',
-        initials: 'VA',
-        loggedInAt: new Date().toISOString(),
-      };
-
-      login(authenticatedUser);
+    try {
+      await login(cleanEmail, cleanPass, rememberMe);
       navigate('/dashboard', { replace: true });
-    }, 1500);
+    } catch (err) {
+      setLoading(false);
+      triggerShake(err?.message || 'Invalid email or password.');
+    }
   }
-
 
   if (loading) {
     return <LoadingScreen durationMs={2000} subtitle="Signing in to Vibora…" />;
@@ -230,7 +209,6 @@ export default function Login() {
               )}
             </button>
           </form>
-
         </div>
 
         {/* Footer */}
