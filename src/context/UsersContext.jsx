@@ -9,7 +9,7 @@ import {
   doc,
   serverTimestamp,
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { db, auth } from '../firebase';
 import { UsersContext } from './contexts';
 
 function getInitials(name = '') {
@@ -61,7 +61,19 @@ export function UsersProvider({ children }) {
     const unsubscribe = onSnapshot(
       colRef,
       (snapshot) => {
-        const firestoreData = snapshot.docs.map((docSnap) => {
+        const firestoreData = snapshot.docs
+          .filter((docSnap) => {
+            const d = docSnap.data();
+            return Boolean(
+              (d.fullName && String(d.fullName).trim()) ||
+                (d.name && String(d.name).trim()) ||
+                (d.email && String(d.email).trim()) ||
+                (d.username && String(d.username).trim()) ||
+                (d.mobile && String(d.mobile).trim()) ||
+                (d.phone && String(d.phone).trim())
+            );
+          })
+          .map((docSnap) => {
           const d = docSnap.data();
           const fullName = d.fullName || d.name || 'Unnamed Member';
           const isoDate = parseTimestamp(d.createdAt || d.joinedAt || d.updatedAt);
@@ -88,7 +100,17 @@ export function UsersProvider({ children }) {
             dialCode: d.dialCode || '',
             country: d.country || 'Pakistan',
             tagline: d.tagline || '',
-            profileImage: d.profileImage || '',
+            profileImage:
+              d.profileImage ||
+              d.profilePhoto ||
+              d.avatarUrl ||
+              d.avatar ||
+              d.photoUrl ||
+              d.photoURL ||
+              d.avatarPath ||
+              d.avatarId ||
+              d.image ||
+              '',
             gender: d.gender || 'Male',
             role: d.role || 'Member',
             status: isBlocked ? 'Blocked' : d.status || 'Active',
@@ -233,9 +255,58 @@ export function UsersProvider({ children }) {
     return true;
   }, []);
 
-  const deleteUser = useCallback(async (id) => {
-    await deleteDoc(doc(db, 'users', id));
-  }, []);
+  const deleteUser = useCallback(
+    async (id) => {
+      const targetUser = users.find((item) => item.id === id);
+      const targetUid = targetUser?.uid || id;
+      const idToken = auth.currentUser
+        ? await auth.currentUser.getIdToken().catch(() => null)
+        : null;
+
+      if (idToken) {
+        try {
+          const response = await fetch('/api/delete-user', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ docId: id, uid: targetUid }),
+          });
+
+          const data = await response.json().catch(() => ({}));
+
+          if (response.ok) {
+            return {
+              firestoreDeleted: true,
+              authDeleted: Boolean(data?.authDeleted),
+            };
+          }
+
+          if (
+            response.status === 400 ||
+            response.status === 401 ||
+            response.status === 403
+          ) {
+            throw new Error(data?.error || 'Failed to delete user.');
+          }
+        } catch (err) {
+          if (!(err instanceof TypeError)) {
+            throw err;
+          }
+        }
+      }
+
+      await deleteDoc(doc(db, 'users', id));
+      await deleteDoc(doc(db, 'userspurchases', id)).catch(() => {});
+      await deleteDoc(doc(db, 'coin_requests', id)).catch(() => {});
+      return {
+        firestoreDeleted: true,
+        authDeleted: false,
+      };
+    },
+    [users]
+  );
 
   const toggleBlock = useCallback(
     async (id, reason = '') => {

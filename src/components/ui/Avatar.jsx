@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { cn } from '../../lib/cn';
+import { getAvatarCandidates } from '../../lib/avatar';
 
 const sizeMap = {
   sm: 'w-8 h-8 text-xs',
@@ -8,21 +9,13 @@ const sizeMap = {
   xl: 'w-16 h-16 text-xl',
 };
 
-function resolveImageSrc(src) {
-  if (!src || typeof src !== 'string') return null;
-  if (src.startsWith('http') || src.startsWith('/') || src.startsWith('data:')) {
-    return src;
-  }
-  if (src.startsWith('assets/')) {
-    return `/${src}`;
-  }
-  return null;
-}
-
 export function Avatar({ initials, src, size = 'md', className }) {
-  const [failedSrc, setFailedSrc] = useState(null);
-  const resolvedSrc = resolveImageSrc(src);
-  const showImage = Boolean(resolvedSrc && failedSrc !== resolvedSrc);
+  const candidates = useMemo(() => getAvatarCandidates(src), [src]);
+  const [attemptState, setAttemptState] = useState({ key: '', index: 0 });
+
+  const cacheKey = src || '';
+  const attemptIndex = attemptState.key === cacheKey ? attemptState.index : 0;
+  const activeSrc = candidates[attemptIndex] || null;
 
   return (
     <div
@@ -33,11 +26,16 @@ export function Avatar({ initials, src, size = 'md', className }) {
         className
       )}
     >
-      {showImage ? (
+      {activeSrc ? (
         <img
-          src={resolvedSrc}
+          src={activeSrc}
           alt={initials || 'User'}
-          onError={() => setFailedSrc(resolvedSrc)}
+          onError={() =>
+            setAttemptState({
+              key: cacheKey,
+              index: attemptIndex + 1,
+            })
+          }
           className="w-full h-full object-cover"
         />
       ) : (

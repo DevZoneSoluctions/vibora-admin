@@ -229,6 +229,7 @@ export default function Posts() {
       const name = author?.fullName || author?.name || (post.authorUid ? `User ${post.authorUid.slice(0, 6)}` : 'Unknown User');
       const username = author?.username || (post.authorUid ? `@${post.authorUid.slice(0, 8)}` : '@unknown');
       const avatar = author?.profileImage || '';
+      const gender = author?.gender || '';
       const initials = author?.initials || name.slice(0, 2).toUpperCase();
 
       return {
@@ -238,6 +239,7 @@ export default function Posts() {
           name,
           username,
           avatar,
+          gender,
           initials,
           role: author?.role || 'Member',
           status: author?.status || 'Active',
@@ -687,6 +689,7 @@ export default function Posts() {
                       <Avatar
                         src={post.author.avatar}
                         initials={post.author.initials}
+                        gender={post.author.gender}
                         size="sm"
                         className="rounded-xl ring-1 ring-white/10 shrink-0"
                       />
@@ -914,6 +917,7 @@ export default function Posts() {
                             <Avatar
                               src={post.author.avatar}
                               initials={post.author.initials}
+                              gender={post.author.gender}
                               size="sm"
                               className="rounded-xl shrink-0"
                             />
@@ -1015,6 +1019,7 @@ export default function Posts() {
                 <Avatar
                   src={selectedPost.author.avatar}
                   initials={selectedPost.author.initials}
+                  gender={selectedPost.author.gender}
                   size="lg"
                   className="rounded-2xl shrink-0"
                 />

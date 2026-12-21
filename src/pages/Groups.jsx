@@ -168,7 +168,7 @@ function GroupDetailsModal({ group, isOpen, onClose, resolveUser }) {
                 key={u.id || i}
                 className="p-3 rounded-xl bg-white/[0.02] border border-border flex items-center gap-3"
               >
-                <Avatar initials={u.initials} src={u.profileImage} size="sm" />
+                <Avatar initials={u.initials} src={u.profileImage} gender={u.gender} size="sm" />
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-bold text-white truncate">{u.name}</p>
                   <p className="text-[11px] font-mono text-primary truncate">{u.username}</p>
@@ -197,7 +197,7 @@ function GroupDetailsModal({ group, isOpen, onClose, resolveUser }) {
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="relative">
-                      <Avatar initials={u.initials} src={u.profileImage} size="sm" />
+                      <Avatar initials={u.initials} src={u.profileImage} gender={u.gender} size="sm" />
                       <span
                         className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-surface ${
                           u.isOnline ? 'bg-emerald-500' : 'bg-slate-500'
@@ -563,7 +563,7 @@ export default function Groups() {
                         {/* 3. Admin */}
                         <td className="px-4 py-4">
                           <div className="flex items-center gap-2 min-w-0">
-                            <Avatar initials={adminUser.initials} src={adminUser.profileImage} size="sm" />
+                            <Avatar initials={adminUser.initials} src={adminUser.profileImage} gender={adminUser.gender} size="sm" />
                             <div className="min-w-0">
                               <p className="text-xs font-semibold text-white truncate">{adminUser.name}</p>
                               <p className="text-[10px] font-mono text-primary truncate">{adminUser.username}</p>
@@ -579,7 +579,7 @@ export default function Groups() {
                                 const u = resolveUser(uid);
                                 return (
                                   <div key={i} className="ring-2 ring-surface rounded-2xl">
-                                    <Avatar initials={u.initials} src={u.profileImage} size="sm" />
+                                    <Avatar initials={u.initials} src={u.profileImage} gender={u.gender} size="sm" />
                                   </div>
                                 );
                               })}
@@ -658,7 +658,7 @@ export default function Groups() {
 
                     <div className="flex items-center justify-between text-xs text-text-muted pt-1">
                       <div className="flex items-center gap-1.5">
-                        <Avatar initials={adminUser.initials} src={adminUser.profileImage} size="sm" />
+                        <Avatar initials={adminUser.initials} src={adminUser.profileImage} gender={adminUser.gender} size="sm" />
                         <span>Admin: <strong className="text-white">{adminUser.name}</strong></span>
                       </div>
                       <span className="font-semibold text-text-muted">

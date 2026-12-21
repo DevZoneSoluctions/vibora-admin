@@ -214,6 +214,7 @@ function ViewUserModal({ user, isOpen, onClose, allUsers, groups }) {
               <Avatar
                 initials={user.initials}
                 src={user.profileImage}
+                gender={user.gender}
                 size="lg"
                 className="ring-4 ring-primary/40 shadow-xl w-16 h-16 text-lg font-bold"
               />
@@ -471,7 +472,7 @@ function ViewUserModal({ user, isOpen, onClose, allUsers, groups }) {
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="relative">
-                        <Avatar initials={f.initials} src={f.profileImage} size="sm" />
+                        <Avatar initials={f.initials} src={f.profileImage} gender={f.gender} size="sm" />
                         <span
                           className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-surface ${
                             f.isOnline ? 'bg-emerald-500' : 'bg-slate-500'
@@ -566,7 +567,7 @@ function ViewUserModal({ user, isOpen, onClose, allUsers, groups }) {
                     className="p-3 rounded-xl bg-red-500/[0.03] border border-red-500/20 flex items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <Avatar initials={b.initials} src={b.profileImage} size="sm" />
+                      <Avatar initials={b.initials} src={b.profileImage} gender={b.gender} size="sm" />
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-white truncate">{b.name}</p>
                         <p className="text-[11px] text-text-muted truncate">{b.username || b.email}</p>
@@ -708,6 +709,7 @@ function EditUserModal({ user, isOpen, onClose, onSave }) {
               <Avatar
                 initials={form.name ? form.name.slice(0, 2).toUpperCase() : 'U'}
                 src={form.profileImage}
+                gender={form.gender}
                 size="md"
                 className="ring-2 ring-primary/40 shadow"
               />
@@ -936,6 +938,7 @@ function AddUserModal({ isOpen, onClose, onAdd }) {
             <Avatar
               initials={form.name ? form.name.slice(0, 2).toUpperCase() : 'U'}
               src={form.profileImage}
+              gender={form.gender}
               size="md"
               className="ring-1 ring-border"
             />
@@ -1272,11 +1275,15 @@ export default function Users() {
   async function handleDeleteConfirm() {
     if (!deleteTarget) return;
     try {
-      await deleteUser(deleteTarget);
+      const result = await deleteUser(deleteTarget);
       setDeleteTarget(null);
-      showToast('User deleted successfully.', 'success');
-    } catch {
-      showToast('Failed to delete user.', 'error');
+      if (result?.authDeleted) {
+        showToast('User deleted successfully.', 'success');
+      } else {
+        showToast('User deleted from database.', 'warning');
+      }
+    } catch (err) {
+      showToast(err?.message || 'Failed to delete user.', 'error');
     }
   }
 
@@ -1440,6 +1447,7 @@ export default function Users() {
                               <Avatar
                                 initials={u.initials}
                                 src={u.profileImage}
+                                gender={u.gender}
                                 size="md"
                                 className="ring-1 ring-border shadow"
                               />
@@ -1602,6 +1610,7 @@ export default function Users() {
                       <Avatar
                         initials={u.initials}
                         src={u.profileImage}
+                        gender={u.gender}
                         size="md"
                         className="ring-1 ring-border"
                       />

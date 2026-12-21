@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useUsers } from '../hooks/useUsers';
+import { Avatar } from '../components/ui/Avatar';
 import {
   Send,
   Search,
@@ -129,16 +130,6 @@ function ThreadItem({ purchase, isActive, onClick }) {
   const unread = Number(purchase.unreadByAdmin || 0);
   const name = purchase.userName || purchase.userEmail?.split('@')[0] || `User ${purchase.userId?.slice(0, 6)}`;
 
-  const [avatarErr, setAvatarErr] = useState(false);
-  const rawAvatar = purchase.profileImage;
-  const resolvedAvatar = rawAvatar && !avatarErr
-    ? (rawAvatar.startsWith('http')
-        ? rawAvatar
-        : (rawAvatar.startsWith('assets/')
-            ? `/${rawAvatar}`
-            : (rawAvatar.startsWith('/') ? rawAvatar : null)))
-    : null;
-
   return (
     <button
       onClick={onClick}
@@ -151,25 +142,16 @@ function ThreadItem({ purchase, isActive, onClick }) {
     >
       {/* Avatar / Real User DP */}
       <div className="relative shrink-0">
-        {resolvedAvatar ? (
-          <img
-            src={resolvedAvatar}
-            alt={name}
-            onError={() => setAvatarErr(true)}
-            className={cn(
-              'w-11 h-11 rounded-full object-cover shadow-lg border border-white/10',
-              isActive ? 'ring-2 ring-primary shadow-lg shadow-primary/40' : ''
-            )}
-          />
-        ) : (
-          <div className={cn(
-            'w-11 h-11 rounded-full flex items-center justify-center text-sm font-black text-white shadow-lg',
-            'bg-gradient-to-br from-[#d946ef] to-[#8b5cf6]',
+        <Avatar
+          initials={name.slice(0, 2).toUpperCase()}
+          src={purchase.profileImage}
+          gender={purchase.gender}
+          size="md"
+          className={cn(
+            'w-11 h-11 rounded-full shadow-lg border border-white/10',
             isActive ? 'ring-2 ring-primary shadow-lg shadow-primary/40' : ''
-          )}>
-            {name.slice(0, 2).toUpperCase()}
-          </div>
-        )}
+          )}
+        />
         <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-[#0e0826] bg-emerald-400 ring-1 ring-emerald-400/50" />
       </div>
 
@@ -1415,6 +1397,7 @@ export default function CommunityInbox() {
         userEmail: p.userEmail || matchedUser?.email || '',
         userPhone: p.userPhone || matchedUser?.mobile || '',
         profileImage: matchedUser?.profileImage || null,
+        gender: matchedUser?.gender || '',
         userCoins: matchedUser?.coins ?? null,
       };
     });
@@ -1752,22 +1735,13 @@ service cloud.firestore {
                   </button>
 
                   <div className="relative">
-                    {activeUser.profileImage ? (
-                      <img
-                        src={activeUser.profileImage.startsWith('http')
-                          ? activeUser.profileImage
-                          : (activeUser.profileImage.startsWith('assets/')
-                              ? `/${activeUser.profileImage}`
-                              : activeUser.profileImage)}
-                        alt={activeUser.name || 'User'}
-                        onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                        className="w-12 h-12 rounded-full object-cover ring-2 ring-primary/50 shadow-lg border border-white/10"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 rounded-full bg-gradient-to-br from-[#d946ef] to-[#8b5cf6] flex items-center justify-center text-base font-black text-white ring-2 ring-primary/50 shadow-lg">
-                        {activeUser.initials || activeUser.name?.slice(0, 2).toUpperCase() || 'U'}
-                      </div>
-                    )}
+                    <Avatar
+                      initials={activeUser.initials || activeUser.name?.slice(0, 2).toUpperCase() || 'U'}
+                      src={activeUser.profileImage}
+                      gender={activeUser.gender}
+                      size="lg"
+                      className="w-12 h-12 rounded-full ring-2 ring-primary/50 shadow-lg border border-white/10"
+                    />
                     <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border-2 border-[#0d0726] bg-emerald-400" />
                   </div>
 
