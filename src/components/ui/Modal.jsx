@@ -1,4 +1,5 @@
 import { useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/cn';
 
@@ -22,9 +23,9 @@ export function Modal({ isOpen, onClose, title, children, className }) {
 
   if (!isOpen) return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 overflow-y-auto p-4 sm:p-6 flex items-start sm:items-center justify-center"
+      className="fixed inset-0 z-[100] overflow-y-auto p-4 sm:p-6 flex items-center justify-center"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
@@ -46,8 +47,8 @@ export function Modal({ isOpen, onClose, title, children, className }) {
         )}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border shrink-0">
-          <h2 id="modal-title" className="text-lg font-bold text-text">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-border shrink-0">
+          <h2 id="modal-title" className="text-base sm:text-lg font-bold text-text">
             {title}
           </h2>
           <button
@@ -55,13 +56,14 @@ export function Modal({ isOpen, onClose, title, children, className }) {
             aria-label="Close dialog"
             className="p-1.5 rounded-lg text-text-muted hover:text-text hover:bg-white/5 transition-colors cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="px-6 py-5 overflow-y-auto flex-1">{children}</div>
+        <div className="px-5 py-4 overflow-y-auto flex-1">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

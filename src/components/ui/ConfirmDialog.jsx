@@ -12,15 +12,16 @@ export function ConfirmDialog({
   variant = 'danger',
 }) {
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={title}>
-      <div className="flex flex-col items-center text-center gap-4 py-2">
-        <div className="w-14 h-14 rounded-full bg-danger/15 flex items-center justify-center">
-          <AlertTriangle className="w-7 h-7 text-danger" />
+    <Modal isOpen={isOpen} onClose={onClose} title={title} className="max-w-sm">
+      <div className="flex flex-col items-center text-center gap-3 py-1">
+        <div className="w-11 h-11 rounded-full bg-danger/15 flex items-center justify-center">
+          <AlertTriangle className="w-5 h-5 text-danger" />
         </div>
-        <p className="text-text-muted text-sm leading-relaxed">{message}</p>
-        <div className="flex gap-3 w-full mt-2">
+        <p className="text-text-muted text-xs sm:text-sm leading-relaxed">{message}</p>
+        <div className="flex gap-2.5 w-full pt-1">
           <Button
             variant="secondary"
+            size="sm"
             className="flex-1"
             onClick={onClose}
           >
@@ -28,6 +29,7 @@ export function ConfirmDialog({
           </Button>
           <Button
             variant={variant}
+            size="sm"
             className="flex-1"
             onClick={() => {
               onConfirm();
