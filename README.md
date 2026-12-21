@@ -11,13 +11,6 @@ npm run dev
 
 Open [http://localhost:5173](http://localhost:5173).
 
-## Demo Credentials
-
-| Field    | Value               |
-|----------|---------------------|
-| Email    | `admin@vibora.com`  |
-| Password | `admin123`          |
-
 > **Note:** These are demo credentials only. Replace the `DEMO_CREDENTIALS` constant in `src/context/AuthContext.jsx` with a real backend auth call before deploying.
 
 ## Pages
