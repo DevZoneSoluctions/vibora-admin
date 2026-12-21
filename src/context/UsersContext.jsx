@@ -286,9 +286,12 @@ export function UsersProvider({ children }) {
           if (
             response.status === 400 ||
             response.status === 401 ||
-            response.status === 403
+            response.status === 403 ||
+            response.status >= 500
           ) {
-            throw new Error(data?.error || 'Failed to delete user.');
+            throw new Error(
+              data?.error || `Failed to delete user (HTTP ${response.status}).`
+            );
           }
         } catch (err) {
           if (!(err instanceof TypeError)) {

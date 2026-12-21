@@ -1,6 +1,25 @@
-import { initializeApp, getApps, cert } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import { createSign, createVerify } from 'node:crypto';
+
+const SECURE_TOKEN_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+const OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+
+let cachedCerts = null;
+let certsExpiresAt = 0;
+
+function base64UrlEncode(input) {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
+function base64UrlDecode(str) {
+  const pad = str.length % 4 === 0 ? '' : '='.repeat(4 - (str.length % 4));
+  const b64 = (str + pad).replace(/-/g, '+').replace(/_/g, '/');
+  return Buffer.from(b64, 'base64');
+}
 
 function parseServiceAccount() {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
@@ -28,32 +47,161 @@ function parseServiceAccount() {
 
   if (projectId && clientEmail && privateKey) {
     return {
-      projectId,
-      clientEmail,
-      privateKey: privateKey.replace(/\\n/g, '\n'),
+      project_id: projectId,
+      client_email: clientEmail,
+      private_key: privateKey.replace(/\\n/g, '\n'),
     };
   }
 
   return null;
 }
 
-function getFirebaseAdmin() {
-  if (!getApps().length) {
-    const serviceAccount = parseServiceAccount();
-    if (!serviceAccount) {
-      return null;
-    }
-    initializeApp({
-      credential: cert(serviceAccount),
-    });
+async function getGoogleAccessToken(sa) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = base64UrlEncode(
+    JSON.stringify({
+      iss: sa.client_email,
+      scope: [
+        'https://www.googleapis.com/auth/cloud-platform',
+        'https://www.googleapis.com/auth/identitytoolkit',
+        'https://www.googleapis.com/auth/firebase',
+      ].join(' '),
+      aud: OAUTH_TOKEN_URL,
+      iat: now,
+      exp: now + 3600,
+    })
+  );
+
+  const unsigned = `${header}.${claim}`;
+  const signer = createSign('RSA-SHA256');
+  signer.update(unsigned);
+  signer.end();
+  const signature = base64UrlEncode(signer.sign(sa.private_key));
+  const assertion = `${unsigned}.${signature}`;
+
+  const res = await fetch(OAUTH_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }).toString(),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    throw new Error(
+      data.error_description || data.error || 'Failed to obtain Google OAuth2 access token.'
+    );
   }
+  return data.access_token;
+}
+
+async function getSecureTokenCerts() {
+  if (cachedCerts && Date.now() < certsExpiresAt) {
+    return cachedCerts;
+  }
+  const res = await fetch(SECURE_TOKEN_CERTS_URL);
+  if (!res.ok) {
+    throw new Error('Failed to fetch Firebase public certificates.');
+  }
+  const certs = await res.json();
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/);
+  const maxAgeSec = maxAgeMatch ? parseInt(maxAgeMatch[1], 10) : 300;
+  cachedCerts = certs;
+  certsExpiresAt = Date.now() + maxAgeSec * 1000;
+  return certs;
+}
+
+async function verifyFirebaseIdToken(idToken, projectId) {
+  const parts = idToken.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Malformed Firebase ID token.');
+  }
+
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = JSON.parse(base64UrlDecode(headerB64).toString('utf8'));
+  const payload = JSON.parse(base64UrlDecode(payloadB64).toString('utf8'));
+
+  if (header.alg !== 'RS256' || !header.kid) {
+    throw new Error('Invalid Firebase ID token header.');
+  }
+
+  const certs = await getSecureTokenCerts();
+  const certPem = certs[header.kid];
+  if (!certPem) {
+    throw new Error('Unknown Firebase ID token signing key.');
+  }
+
+  const verifier = createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const validSig = verifier.verify(certPem, base64UrlDecode(sigB64));
+  if (!validSig) {
+    throw new Error('Invalid Firebase ID token signature.');
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  if (payload.aud !== projectId) {
+    throw new Error('Firebase ID token audience mismatch.');
+  }
+  if (payload.iss !== `https://securetoken.google.com/${projectId}`) {
+    throw new Error('Firebase ID token issuer mismatch.');
+  }
+  if (!payload.sub || typeof payload.sub !== 'string') {
+    throw new Error('Firebase ID token missing subject.');
+  }
+  if (!payload.exp || payload.exp <= now) {
+    throw new Error('Firebase ID token has expired.');
+  }
+
   return {
-    auth: getAuth(),
-    db: getFirestore(),
+    uid: payload.sub,
+    email: payload.email || '',
+    admin: payload.admin === true,
   };
 }
 
-async function verifyAdminCaller(req, adminAuth, adminDb) {
+async function firestoreGetDoc(projectId, accessToken, docPath) {
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${docPath}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) return null;
+  return res.json();
+}
+
+async function firestoreDeleteDoc(projectId, accessToken, docPath) {
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${docPath}`;
+  await fetch(url, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  }).catch(() => {});
+}
+
+async function firestoreDeleteSubcollection(projectId, accessToken, parentPath, subcol) {
+  const listUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${parentPath}/${subcol}?pageSize=200`;
+  const res = await fetch(listUrl, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  }).catch(() => null);
+  if (!res || !res.ok) return;
+  const data = await res.json().catch(() => ({}));
+  const docs = data.documents || [];
+  await Promise.all(
+    docs.map((d) => {
+      const marker = '/documents/';
+      const idx = d.name?.indexOf(marker) ?? -1;
+      if (idx === -1) return Promise.resolve();
+      const relPath = d.name.slice(idx + marker.length);
+      return firestoreDeleteDoc(projectId, accessToken, relPath);
+    })
+  );
+}
+
+async function verifyAdminCaller(req, projectId, accessToken) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ')
     ? authHeader.slice('Bearer '.length).trim()
@@ -65,9 +213,13 @@ async function verifyAdminCaller(req, adminAuth, adminDb) {
 
   let decoded;
   try {
-    decoded = await adminAuth.verifyIdToken(token);
-  } catch {
-    return { ok: false, status: 401, error: 'Invalid or expired Firebase ID token.' };
+    decoded = await verifyFirebaseIdToken(token, projectId);
+  } catch (err) {
+    return {
+      ok: false,
+      status: 401,
+      error: err?.message || 'Invalid or expired Firebase ID token.',
+    };
   }
 
   const authorizedEmails = (
@@ -86,15 +238,38 @@ async function verifyAdminCaller(req, adminAuth, adminDb) {
   }
 
   const [adminDoc, userDoc] = await Promise.all([
-    adminDb.collection('admins').doc(decoded.uid).get(),
-    adminDb.collection('users').doc(decoded.uid).get(),
+    firestoreGetDoc(projectId, accessToken, `admins/${decoded.uid}`),
+    firestoreGetDoc(projectId, accessToken, `users/${decoded.uid}`),
   ]);
 
-  if (adminDoc.exists || userDoc.data()?.role === 'Admin') {
+  const userRole = userDoc?.fields?.role?.stringValue || '';
+  if (adminDoc || userRole === 'Admin') {
     return { ok: true, decoded };
   }
 
   return { ok: false, status: 403, error: 'Forbidden: Admin privileges required.' };
+}
+
+async function deleteFirebaseAuthUser(projectId, accessToken, uid) {
+  const url = `https://identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts:delete`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ localId: uid }),
+  });
+
+  if (res.ok) return true;
+
+  const errData = await res.json().catch(() => ({}));
+  const msg = errData?.error?.message || '';
+  if (msg === 'USER_NOT_FOUND') {
+    return true;
+  }
+
+  throw new Error(msg || `Auth delete failed (${res.status})`);
 }
 
 async function readJsonBody(req) {
@@ -110,11 +285,6 @@ async function readJsonBody(req) {
 }
 
 export default async function handler(req, res) {
-  if (req.method === 'OPTIONS') {
-    res.statusCode = 204;
-    return res.end();
-  }
-
   const sendJson = (status, payload) => {
     if (typeof res.status === 'function') {
       return res.status(status).json(payload);
@@ -124,84 +294,79 @@ export default async function handler(req, res) {
     res.end(JSON.stringify(payload));
   };
 
-  if (req.method !== 'POST') {
-    return sendJson(405, { error: 'Method not allowed' });
-  }
-
-  let sdk;
   try {
-    sdk = getFirebaseAdmin();
-  } catch (err) {
-    return sendJson(500, { error: err.message, code: 'admin-init-failed' });
-  }
+    if (req.method === 'OPTIONS') {
+      res.statusCode = 204;
+      return res.end();
+    }
 
-  if (!sdk) {
-    return sendJson(503, {
-      error:
-        'Firebase Admin SDK is not configured. Add FIREBASE_SERVICE_ACCOUNT in Environment Variables.',
-      code: 'admin-not-configured',
-    });
-  }
+    if (req.method !== 'POST') {
+      return sendJson(405, { error: 'Method not allowed' });
+    }
 
-  const { auth: adminAuth, db: adminDb } = sdk;
-  const authCheck = await verifyAdminCaller(req, adminAuth, adminDb);
-  if (!authCheck.ok) {
-    return sendJson(authCheck.status, { error: authCheck.error });
-  }
-
-  const body = await readJsonBody(req);
-  const docId = typeof body.docId === 'string' ? body.docId.trim() : '';
-  const uidInput = typeof body.uid === 'string' ? body.uid.trim() : docId;
-
-  if (!uidInput) {
-    return sendJson(400, { error: 'User UID is required.' });
-  }
-
-  if (uidInput === authCheck.decoded.uid) {
-    return sendJson(400, { error: 'Cannot delete the active admin account.' });
-  }
-
-  const targetDocId = docId || uidInput;
-  const userRef = adminDb.collection('users').doc(targetDocId);
-  const userSnap = await userRef.get();
-  const authUid = userSnap.data()?.uid || uidInput;
-
-  // 1. Delete from Firebase Authentication
-  try {
-    await adminAuth.deleteUser(authUid);
-  } catch (err) {
-    if (err?.code !== 'auth/user-not-found') {
-      return sendJson(500, {
-        error: err?.message || 'Failed to delete user from Firebase Authentication.',
-        code: err?.code || 'auth-delete-failed',
+    const sa = parseServiceAccount();
+    if (!sa || !sa.project_id || !sa.client_email || !sa.private_key) {
+      return sendJson(503, {
+        error:
+          'Firebase Admin credentials are not configured. Add FIREBASE_SERVICE_ACCOUNT in Vercel Environment Variables.',
+        code: 'admin-not-configured',
       });
     }
+
+    const projectId = sa.project_id;
+    const accessToken = await getGoogleAccessToken(sa);
+
+    const authCheck = await verifyAdminCaller(req, projectId, accessToken);
+    if (!authCheck.ok) {
+      return sendJson(authCheck.status, { error: authCheck.error });
+    }
+
+    const body = await readJsonBody(req);
+    const docId = typeof body.docId === 'string' ? body.docId.trim() : '';
+    const uidInput = typeof body.uid === 'string' ? body.uid.trim() : docId;
+
+    if (!uidInput) {
+      return sendJson(400, { error: 'User UID is required.' });
+    }
+
+    if (uidInput === authCheck.decoded.uid) {
+      return sendJson(400, { error: 'Cannot delete the active admin account.' });
+    }
+
+    const targetDocId = docId || uidInput;
+    const userDoc = await firestoreGetDoc(projectId, accessToken, `users/${targetDocId}`);
+    const authUid = userDoc?.fields?.uid?.stringValue || uidInput;
+
+    // 1. Delete from Firebase Authentication
+    await deleteFirebaseAuthUser(projectId, accessToken, authUid);
+
+    // 2. Delete from Cloud Firestore (users + related purchase/coin docs & subcollections)
+    const idsToClean = Array.from(new Set([targetDocId, authUid].filter(Boolean)));
+    for (const id of idsToClean) {
+      await Promise.all([
+        firestoreDeleteSubcollection(projectId, accessToken, `userspurchases/${id}`, 'messages'),
+        firestoreDeleteSubcollection(projectId, accessToken, `userspurchases/${id}`, 'requests'),
+        firestoreDeleteSubcollection(projectId, accessToken, `users/${id}`, 'gifts'),
+        firestoreDeleteSubcollection(projectId, accessToken, `users/${id}`, 'blocked'),
+      ]);
+      await Promise.all([
+        firestoreDeleteDoc(projectId, accessToken, `users/${id}`),
+        firestoreDeleteDoc(projectId, accessToken, `userspurchases/${id}`),
+        firestoreDeleteDoc(projectId, accessToken, `coin_requests/${id}`),
+      ]);
+    }
+
+    return sendJson(200, {
+      ok: true,
+      uid: authUid,
+      docId: targetDocId,
+      authDeleted: true,
+      firestoreDeleted: true,
+    });
+  } catch (err) {
+    return sendJson(500, {
+      error: err?.message || 'Unexpected server error while deleting user.',
+      code: 'delete-user-failed',
+    });
   }
-
-  // 2. Delete from Cloud Firestore (users doc + related purchase/coin request docs)
-  const cleanupTargets = [
-    userRef,
-    adminDb.collection('userspurchases').doc(targetDocId),
-    adminDb.collection('coin_requests').doc(targetDocId),
-  ];
-
-  if (authUid && authUid !== targetDocId) {
-    cleanupTargets.push(
-      adminDb.collection('users').doc(authUid),
-      adminDb.collection('userspurchases').doc(authUid),
-      adminDb.collection('coin_requests').doc(authUid)
-    );
-  }
-
-  for (const ref of cleanupTargets) {
-    await adminDb.recursiveDelete(ref).catch(() => {});
-  }
-
-  return sendJson(200, {
-    ok: true,
-    uid: authUid,
-    docId: targetDocId,
-    authDeleted: true,
-    firestoreDeleted: true,
-  });
 }

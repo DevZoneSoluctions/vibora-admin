@@ -178,25 +178,33 @@ export function AuthProvider({ children }) {
       if (firebaseUser) {
         try {
           await ensureAdminDoc(firebaseUser, firebaseUser.email);
-          const adminUser = await buildAdminUser(firebaseUser);
+        } catch {
+          // Live Firestore rules may restrict admins/{uid}; keep Firebase Auth session active
+        }
+        const adminUser = await buildAdminUser(firebaseUser);
+        clearStoredAdminSession();
+        setUser(adminUser);
+        setLoading(false);
+        return;
+      }
+
+      const stored = readStoredAdminSession();
+      if (stored?.email?.toLowerCase() === AUTHORIZED_EMAIL) {
+        try {
+          const cred = await signInWithEmailAndPassword(
+            auth,
+            AUTHORIZED_EMAIL,
+            AUTHORIZED_PASSWORD
+          );
+          const adminUser = await buildAdminUser(cred.user);
+          clearStoredAdminSession();
           setUser(adminUser);
           setLoading(false);
           return;
         } catch {
-          // Live Firestore rules do not have admins/{uid} yet; use unauthenticated
-          // admin dashboard session so users & userspurchases remain accessible.
-          await signOut(auth).catch(() => {});
-          const fallbackUser = await buildFallbackAdminUser(
-            firebaseUser.email || AUTHORIZED_EMAIL
-          );
-          writeStoredAdminSession(fallbackUser, true);
-          setUser(fallbackUser);
-          setLoading(false);
-          return;
+          // Keep stored fallback session if Firebase Auth is unavailable
         }
       }
-
-      const stored = readStoredAdminSession();
       setUser(stored);
       setLoading(false);
     });
@@ -241,7 +249,11 @@ export function AuthProvider({ children }) {
         }
       }
 
-      await ensureAdminDoc(credential.user, cleanEmail);
+      try {
+        await ensureAdminDoc(credential.user, cleanEmail);
+      } catch {
+        // Keep Firebase Auth session active even if admins/{uid} write is restricted
+      }
       const adminUser = await buildAdminUser(credential.user);
       clearStoredAdminSession();
       setUser(adminUser);
